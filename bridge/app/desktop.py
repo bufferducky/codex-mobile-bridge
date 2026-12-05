@@ -123,8 +123,6 @@ class Desktop:
                 'connections': rows, 'tunnel': any(c['enabled'] and c['accessMode'] == 'quick' for c in rows)}
 
     def prepare_codex_desktop(self):
-        from bridge.clients.codex.app_server import AppServerUnavailable
-        from bridge.clients.codex.desktop_runtime import connect
         from bridge.clients.desktop_app import DesktopApp
         preferences = self.preferences()
         if preferences['ipcPath']:
@@ -135,17 +133,8 @@ class Desktop:
         codex_home = Path(preferences['codexHome']).expanduser().resolve()
         app = DesktopApp(DesktopApp.scan(runtime, codex_home), codex_home)
         app.prepare_native_start(runtime)
-        deadline = time.monotonic() + 25
-        while time.monotonic() < deadline:
-            try:
-                connection = connect(codex_home, runtime)
-            except AppServerUnavailable:
-                connection = None
-            if connection is not None:
-                connection.close()
-                return {'running': True, 'nativeConnection': 'ready'}
-            time.sleep(.25)
-        raise ValueError('Codex 已收到启动请求，但原生连接尚未就绪，请核对桌面启动状态')
+        app.wait_native_ready(runtime)
+        return {'running': True, 'nativeConnection': 'ready'}
 
     def status(self):
         preferences = self.preferences()

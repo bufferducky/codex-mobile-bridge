@@ -5,3 +5,7 @@ class BridgeUnavailable(ValueError):
         super().__init__(message)
         self.retryable = retryable
         self.code = code
+
+
+class DesktopTaskStateUnavailable(ValueError):
+    """The live Codex desktop connection could not verify task state."""

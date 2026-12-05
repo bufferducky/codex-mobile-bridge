@@ -135,6 +135,22 @@ class DesktopApp:
                 raise ValueError('Codex 已通过其他入口启动，请退出后重新准备原生连接')
             self.start()
 
+    def wait_native_ready(self, runtime, timeout=25):
+        from bridge.clients.codex.app_server import AppServerUnavailable
+        from bridge.clients.codex.desktop_runtime import connect
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                connection = connect(self.home, runtime)
+            except AppServerUnavailable:
+                connection = None
+            if connection is not None:
+                connection.close()
+                return
+            time.sleep(.25)
+        raise ValueError('Codex 已收到启动请求，但原生连接尚未就绪，请核对桌面启动状态')
+
     def start(self):
         environment = {'CODEX_HOME': str(self.home)}
         if sys.platform == 'darwin':

@@ -755,6 +755,37 @@ class ClientLifecycleTests(unittest.TestCase):
         self.stop.assert_called_once()
         self.assertFalse(self.manager.enabled('codex'))
 
+    def test_codex_restart_recovers_an_ordinary_launch_using_the_native_connection(self):
+        from bridge.clients.errors import DesktopTaskStateUnavailable
+
+        self.accounts.runtime = self.root/'runtime'
+        self.bridge.ipc = SimpleNamespace(codex_home=self.root)
+        self.bridge._rebuild_desktop_transport = Mock()
+        self.bridge.assert_desktop_idle.side_effect = DesktopTaskStateUnavailable('legacy IPC unavailable')
+        with patch('bridge.clients.desktop_app.DesktopApp') as app_type, \
+                patch('bridge.clients.codex.desktop_runtime.validate_runtime'), \
+                patch('bridge.clients.codex.desktop_runtime.hosted_endpoint', return_value=None):
+            app = app_type.return_value
+            order = Mock()
+            order.attach_mock(self.stop, 'quit')
+            order.attach_mock(app.prepare_native_start, 'start')
+            order.attach_mock(app.wait_native_ready, 'verify')
+            order.attach_mock(self.bridge._rebuild_desktop_transport, 'reconnect')
+            result = self.manager.control({'action': 'restart-codex', 'tasksConfirmed': True})
+        self.assertEqual(result, {'nativeConnection': 'ready'})
+        self.assertEqual([entry[0] for entry in order.mock_calls], ['quit', 'start', 'verify', 'reconnect'])
+
+    def test_codex_restart_preserves_running_tasks_even_after_confirmation(self):
+        self.accounts.runtime = self.root/'runtime'
+        self.bridge.ipc = SimpleNamespace(codex_home=self.root)
+        self.bridge.assert_desktop_idle.side_effect = ValueError('Codex 有任务运行')
+        with patch('bridge.clients.desktop_app.DesktopApp'), \
+                patch('bridge.clients.codex.desktop_runtime.validate_runtime'), \
+                patch.object(self.manager, '_descriptor', return_value=self.manager.config['discovered']['codex']):
+            with self.assertRaisesRegex(ValueError, '有任务运行'):
+                self.manager.control({'action': 'restart-codex', 'tasksConfirmed': True})
+        self.stop.assert_not_called()
+
     def test_claude_toggle_cancels_autoconnect_and_stops_actual_app(self):
         self.toggle('claude', False)
         self.assertEqual(self.claude.cancel.call_count, 2)

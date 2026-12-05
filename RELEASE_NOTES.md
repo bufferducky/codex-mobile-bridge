@@ -1,3 +1,13 @@
+<a id="v2120"></a>
+
+## v2.1.20 · 从 Mac Bridge 重启 Codex
+
+在 Mac Bridge 的「客户端与接入 → Codex 管理」选择「重启 Codex」。确认任务和审批均已结束后，Bridge 正常退出 Codex，并用原生连接重新启动。看到连接就绪提示后，在手机重新打开原聊天即可继续。
+
+On macOS, open Clients and Access → Codex → Manage and select Restart Codex. After checking that active tasks and approvals have finished, Bridge reopens Codex with its native connection. Reopen the original conversation on your phone once the connection is ready.
+
+---
+
 <a id="v2119"></a>
 
 ## v2.1.19 · 适配新版 Codex 桌面连接

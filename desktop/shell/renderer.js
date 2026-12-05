@@ -503,7 +503,21 @@ $('device-policy').onsubmit=event=>{event.preventDefault();return changeDevices(
 
 const claudeCliAccessPanel=typeof CliAccessPanel==='undefined'?null:new CliAccessPanel({root:$('cli-access-claude-content'),provider:'claude',read:()=>api.cliAccess({action:'list'}),request:value=>api.cliAccess(value)});
 document.addEventListener('bridge-client-config',event=>{claudeCliAccessPanel?.clear();if(event.detail==='claude'&&!$('cli-access-claude-content').hidden)claudeCliAccessPanel?.refresh();});
-const accountsPanel=typeof AccountsPanel==='undefined'?null:new AccountsPanel({root:$('accounts-content'),desktop:true,read:()=>api.accounts({action:'list'}),request:value=>api.accounts(value),onUpdate:value=>desktopConnections?.renderAccount(value)});
+async function restartCodex(){
+  busyActions.add('restart-codex');
+  updateDirty();
+  try{
+    const result=await api.desktopSessions({action:'restart-codex',tasksConfirmed:true});
+    if(result?.nativeConnection!=='ready')throw Error('未能确认 Codex 原生连接已就绪，请刷新状态后重试。');
+    feedback('Codex 已重启，原生连接已就绪。请在手机上重新打开原会话。');
+  }catch(error){feedback(error.message,true);}
+  finally{
+    busyActions.delete('restart-codex');
+    updateDirty();
+    await desktopConnections?.refreshClients(true);
+  }
+}
+const accountsPanel=typeof AccountsPanel==='undefined'?null:new AccountsPanel({root:$('accounts-content'),desktop:true,read:()=>api.accounts({action:'list'}),request:value=>api.accounts(value),restartCodex:api.platform==='darwin'?restartCodex:null,onUpdate:value=>desktopConnections?.renderAccount(value)});
 if(accountsPanel){
   const visible=accountsPanel.visible.bind(accountsPanel);
   accountsPanel.visible=()=>visible()||(!document.hidden&&!$('clients-page').hidden&&!$('clients-page').classList.contains('configuration-open'));

@@ -1,7 +1,7 @@
 /* Shared account selector; enrollment controls exist only in the desktop host. */
 class AccountsPanel {
-  constructor({root,read,request,desktop=false,toolbar=null,onChanged=()=>{},onUpdate=()=>{}}){
-    Object.assign(this,{root,read,request,desktop,toolbar,onChanged,onUpdate});this.value=null;this.busy=false;this.timer=null;this.generation=0;this.visit=0;this.readFailed=false;this.resumePending=false;this.operationError=false;this.expandedModels=new Set();this.modelBoxes=new Map();this.expandedSubscriptions=new Set();
+  constructor({root,read,request,desktop=false,toolbar=null,restartCodex=null,onChanged=()=>{},onUpdate=()=>{}}){
+    Object.assign(this,{root,read,request,desktop,toolbar,restartCodex,onChanged,onUpdate});this.value=null;this.busy=false;this.timer=null;this.generation=0;this.visit=0;this.readFailed=false;this.resumePending=false;this.operationError=false;this.expandedModels=new Set();this.modelBoxes=new Map();this.expandedSubscriptions=new Set();
     this.build();
     this.lastVisible=this.visible();
     document.addEventListener('visibilitychange',()=>this.resume());
@@ -20,6 +20,10 @@ class AccountsPanel {
     const header=this.toolbar||this.node('div',undefined,'accounts-toolbar');
     if(this.desktop)header.append(this.node('h2','已保存的接入'));
     this.refreshButton=this.button('刷新',()=>this.refresh());this.refreshButton.className='accounts-refresh';header.append(this.refreshButton);if(!this.toolbar)this.root.append(header);
+    if(this.restartCodex){
+      this.restartButton=this.button('重启 Codex',()=>this.restartDesktop());
+      header.append(this.restartButton);
+    }
     this.switchHint=this.node('p','此电脑的 Codex Desktop 与 CLI 共用接入；桌面运行时切换会重启桌面应用。','account-muted');this.root.append(this.switchHint);
     this.status=this.node('p',undefined,'account-muted');this.status.setAttribute('role','status');
     this.managementNotice=this.node('p',undefined,'account-muted');this.root.append(this.managementNotice);
@@ -85,6 +89,21 @@ class AccountsPanel {
     this.recover=this.button('恢复原接入',()=>{if(window.confirm(this.text('确认恢复原接入并重启 Codex 桌面应用？')))this.perform({action:'recover',confirmed:true});});
     settings.append(this.recover);this.management.append(settings);
   }
+  async restartDesktop(){
+    if(this.busy||this.restartingDesktop)return;
+    if(!window.confirm(this.text('请先在 Mac 上确认 Codex 任务和审批已结束。确认后将正常退出 Codex，并使用原生连接重新打开。')))return;
+    this.restartingDesktop=true;
+    this.restartButton.disabled=true;
+    this.restartButton.textContent=this.text('正在重启 Codex…');
+    this.restartButton.removeAttribute('data-i18n');
+    try{await this.restartCodex();}
+    finally{
+      this.restartingDesktop=false;
+      this.restartButton.disabled=false;
+      this.restartButton.textContent=this.text('重启 Codex');
+      this.restartButton.setAttribute('data-i18n','重启 Codex');
+    }
+  }
   resetForm(){this.editId=null;this.importId=null;this.form.reset();this.key.input.value='';this.kind.disabled=false;this.url.input.disabled=false;this.key.input.disabled=false;this.clearModels();}
   importCandidate(row){
     if(row.kind==='chatgpt'){this.perform({action:'import',candidateId:row.id});return;}
@@ -92,7 +111,7 @@ class AccountsPanel {
     this.url.input.value=row.baseUrl;this.model.input.value=row.model||'';this.url.input.disabled=true;this.key.input.disabled=true;this.model.input.focus();
   }
   async perform(payload){
-    if(this.busy)return false;const focused=[...this.modelBoxes.values()].find(box=>box.refresh===document.activeElement);clearTimeout(this.timer);this.generation++;this.loading=false;this.busy=true;this.operationError=false;this.error.textContent='';this.render();const generation=this.generation;
+    if(this.busy||this.restartingDesktop)return false;const focused=[...this.modelBoxes.values()].find(box=>box.refresh===document.activeElement);clearTimeout(this.timer);this.generation++;this.loading=false;this.busy=true;this.operationError=false;this.error.textContent='';this.render();const generation=this.generation;
     try{const value=await this.request(payload);if(generation===this.generation){this.accept(value);return true;}return false;}
     catch(error){if(generation===this.generation){this.operationError=true;this.error.textContent=this.text(String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,''));}return false;}
     finally{if(generation===this.generation){this.busy=false;this.render();if(this.resumePending&&this.visible()){this.resumePending=false;this.refresh();}else this.schedule();if(focused?.refresh.isConnected&&(document.activeElement===document.body||document.activeElement===focused.refresh)&&!focused.touching)focused.refresh.focus({preventScroll:true});}}

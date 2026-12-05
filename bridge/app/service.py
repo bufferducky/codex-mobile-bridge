@@ -25,6 +25,7 @@ from bridge.clients.codex.ipc import DesktopIPC, IPCError, THREAD_STREAM_VERSION
 from bridge.clients.codex.app_server import AppServerError, AppServerUnavailable
 from bridge.clients.codex.cli_session import CliSessions
 from bridge.clients.desktop_app import DesktopApp
+from bridge.clients.errors import DesktopTaskStateUnavailable
 from bridge.clients.codex.transport import ipc_endpoint
 from bridge.features.sessions.model import apply_patches, attachment_prompt, computer_use_approval, items_array, normalize_state, normalize_request, ordered_turns, pending_requests, async_requests, request_id, user_display_text
 from bridge.features.sessions.store import SessionStore, StoreUnavailable
@@ -993,7 +994,8 @@ class Bridge:
                 self.remote_bridges[host].accounts = self.accounts
             return self.remote_bridges[host]
 
-    def assert_desktop_idle(self, timeout=20, identifiers=None, allow_missing_ipc=False, allow_stopped_app=False):
+    def assert_desktop_idle(self, timeout=20, identifiers=None, allow_missing_ipc=False,
+                            allow_stopped_app=False, keep_unknown_submissions=False):
         """Passively check every desktop owner before an application shutdown.
 
         The caller holds the account operation gate until shutdown completes.
@@ -1015,7 +1017,7 @@ class Bridge:
                 blocked = [row for row in self.accounts.blockers() if row['host'] == self.host and row['id'] in identifiers]
             else:
                 blocked = self.accounts.blockers()
-            if blocked:
+            if any(row.get('reason') != 'unknown' or not keep_unknown_submissions for row in blocked):
                 raise ValueError('Codex 有任务或待确认操作，请先处理后再关闭')
 
         check_submissions()
@@ -1108,7 +1110,7 @@ class Bridge:
 
         def check_state(record):
             if disconnected or record['invalid'] or record['state'] is None:
-                raise ValueError(unknown)
+                raise DesktopTaskStateUnavailable(unknown)
             state = record['state']
             try:
                 runtime = state.get('threadRuntimeStatus', {}).get('type')
@@ -1116,9 +1118,9 @@ class Bridge:
                         or any(turn.get('status') == 'inProgress' for turn in ordered_turns(state))):
                     raise ValueError(busy)
                 if runtime != 'idle':
-                    raise ValueError(unknown)
+                    raise DesktopTaskStateUnavailable(unknown)
             except (TypeError, AttributeError, KeyError) as exc:
-                raise ValueError(unknown) from exc
+                raise DesktopTaskStateUnavailable(unknown) from exc
 
         codex_home = getattr(self.ipc, 'codex_home', None)
         options = {'codex_home': codex_home} if codex_home is not None else {}
@@ -1152,10 +1154,10 @@ class Bridge:
                 except IPCError as exc:
                     if str(exc) == 'no-client-found':
                         continue
-                    raise ValueError(unknown) from exc
+                    raise DesktopTaskStateUnavailable(unknown) from exc
                 owner = response.get('handledByClientId')
                 if not isinstance(owner, str) or not owner:
-                    raise ValueError(unknown)
+                    raise DesktopTaskStateUnavailable(unknown)
                 record = {'owner': owner, 'state': None, 'revision': None, 'invalid': False}
                 with condition:
                     followed[(host, sid)] = record
@@ -1168,11 +1170,11 @@ class Bridge:
             check_submissions()
             with condition:
                 if disconnected:
-                    raise ValueError(unknown)
+                    raise DesktopTaskStateUnavailable(unknown)
                 for record in followed.values():
                     check_state(record)
         except IPCError as exc:
-            raise ValueError(unknown) from exc
+            raise DesktopTaskStateUnavailable(unknown) from exc
         finally:
             ipc.close()
 

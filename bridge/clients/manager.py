@@ -18,7 +18,7 @@ from bridge.clients.claude.adapter import Claude
 from bridge.clients.claude.cli_session import ResumePreflightBlocked
 from bridge.clients.claude.remote_worker import draft_account_identity as claude_draft_account_identity
 from bridge.clients.deepseek.adapter import DeepSeek, BRIDGE_REVISION, LIFECYCLE_REVISIONS, UPDATE_REASON
-from bridge.clients.errors import BridgeUnavailable
+from bridge.clients.errors import BridgeUnavailable, DesktopTaskStateUnavailable
 from bridge.clients.codex.catalog import ModelStore, MODEL_REFRESH_SECONDS
 from bridge.features.accounts.draft_identity import draft_identity
 from bridge.app.lifecycle import private_json
@@ -2003,8 +2003,49 @@ class DesktopSessions:
         Workspace(root)  # Reject unavailable and non-local workspaces (e.g. Cowork VM).
         return DesktopWorkspace(self, provider, sid, root)
 
+    def restart_codex(self, value):
+        if sys.platform != 'darwin' or set(value) != {'action', 'tasksConfirmed'} or value.get('tasksConfirmed') is not True:
+            raise ValueError('请在 Mac 上确认 Codex 任务和审批已结束后再重启')
+        from bridge.clients.codex.desktop_runtime import hosted_endpoint, validate_runtime
+        from bridge.clients.desktop_app import DesktopApp
+        from bridge.clients.lifecycle import inspect_client, stop_client
+
+        bridge = self.bridge
+        if bridge.ipc.codex_home is None:
+            raise ValueError('自定义 IPC 不支持原生重启，请使用默认 Codex 接入')
+        accounts = bridge.accounts
+        with self.client_lock, self._changing('codex'), accounts.gate, accounts.lock:
+            accounts.assert_editable()
+            runtime = accounts.runtime
+            descriptor = self._descriptor('codex')
+            if not runtime or not descriptor.get('installed'):
+                raise ValueError('未找到 Codex 桌面程序或运行时，请重新扫描')
+            app = DesktopApp(descriptor['executable'], accounts.home)
+            app.validate(runtime)
+            validate_runtime(runtime)
+            state = inspect_client(descriptor)
+            if state['running']:
+                if state['unknown'] or len(state['mainPids']) != 1:
+                    raise ValueError('无法核验 Codex 桌面进程，请在电脑上退出后重试')
+                try:
+                    bridge.assert_desktop_idle(keep_unknown_submissions=True)
+                except DesktopTaskStateUnavailable:
+                    # For an ordinary launch, the desktop itself is the available
+                    # place to verify tasks. The local confirmation attests to that
+                    # check. A healthy hosted connection must pass the live audit.
+                    if hosted_endpoint(accounts.home) is not None:
+                        raise
+                stop_client(descriptor, state=state)
+            app.prepare_native_start(runtime)
+            app.wait_native_ready(runtime)
+            bridge._rebuild_desktop_transport()
+            self.client_cache = None
+        return {'nativeConnection': 'ready'}
+
     def control(self, value):
         action = value.get('action', 'status')
+        if action == 'restart-codex':
+            return self.restart_codex(value)
         if action == 'scan-wsl':
             return self.scan_wsl()
         if action == 'claude-prerequisites':
